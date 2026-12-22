@@ -69,10 +69,56 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Test Docker image
+        shell: bash
         run: |
+          set -euo pipefail
+
+          # Always surface the container's own output, and always clean up. The
+          # previous version left the operator with nothing to read: a failure
+          # showed only curl's exit, never why the app had not answered.
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "::group::container logs"
+              docker logs test-container 2>&1 || echo "(container not present)"
+              echo "::endgroup::"
+            fi
+            docker rm -f test-container >/dev/null 2>&1 || true
+            return "$rc"
+          }
+          trap cleanup EXIT
+
+          # No trailing '&': 'docker run -d' already detaches, and backgrounding
+          # it on top meant the shell moved on before the container was even
+          # created, spending part of the wait before the clock had started.
           docker run --rm -d --name test-container -p 8080:8080 \
             -e AIPROXYGUARD_SIGNATURES_PATH=/app/signatures \
-            aiproxyguard:test &
-          sleep 5
-          curl -f http://localhost:8080/healthz || exit 1
-          docker stop test-container || true
+            aiproxyguard:test
+
+          # Poll for readiness rather than guessing a boot time. The published
+          # image declares HEALTHCHECK --start-period=5s, and loading the
+          # signature set costs more than that on a cold runner, so a fixed
+          # 'sleep 5' races startup: the port binds before the handler serves
+          # and curl gets "Connection reset by peer" on a perfectly good build.
+          deadline=$((SECONDS + 90))
+          attempt=0
+          until curl -fsS --max-time 5 -o /dev/null http://localhost:8080/healthz; do
+            attempt=$((attempt + 1))
+
+            # A container that has stopped will never become ready, so fail on
+            # it now instead of burning the whole deadline waiting on a corpse.
+            state="$(docker inspect -f '{{.State.Status}}' test-container 2>/dev/null || echo gone)"
+            if [ "$state" != "running" ]; then
+              echo "::error::container is '$state' after ${attempt} attempt(s); it will not become ready"
+              exit 1
+            fi
+
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::/healthz did not answer within 90s (${attempt} attempts, container still running)"
+              exit 1
+            fi
+
+            sleep 2
+          done
+
+          echo "/healthz answered after ${attempt} retry/retries"
