@@ -242,6 +242,40 @@ def register_control_plane_callbacks(
         cp_client.set_initial_signature_version(initial_sig_version)
 
 
+# Domain-separation label for the cache namespace. Changing it changes every
+# namespace, so bump the suffix deliberately: entries written under the old
+# value are orphaned until their TTL expires (capped at 1h by config loading).
+_CACHE_NAMESPACE_PERSON = b"apg-cache-ns-v1"
+
+
+def _cache_namespace_from_api_key(api_key: str) -> str:
+    """Derive the Redis key prefix that isolates one deployment's cache entries.
+
+    This is a tenant *label*, not a stored credential: it is never compared
+    against anything to authenticate a caller. Two properties constrain it.
+
+    It must be **deterministic**. The namespace has to agree across restarts and
+    across every replica sharing one Redis, or each process invents its own
+    prefix and the cache silently stops being shared -- which also defeats the
+    isolation it exists to provide. That rules out a salted password KDF
+    (argon2, bcrypt, scrypt, PBKDF2 with a random salt): those are deliberately
+    non-deterministic, and their slowness buys nothing here because there is no
+    online guessing oracle to rate-limit. A static salt would reduce them to a
+    slow version of what this already does.
+
+    It must be **domain-separated**. The digest ends up in a Redis key, which is
+    visible to anything holding `KEYS`, `MONITOR`, the slowlog or an exporter. A
+    bare `sha256(api_key)` is the same value anyone else computes over the same
+    key, so it correlates across systems and against precomputed tables. BLAKE2's
+    ``person`` parameter exists for exactly this and costs nothing.
+    """
+    return hashlib.blake2b(
+        api_key.encode(),
+        digest_size=8,  # 16 hex characters, the width this has always emitted
+        person=_CACHE_NAMESPACE_PERSON,
+    ).hexdigest()
+
+
 def _build_response_cache(config: Config) -> ResponseCache:
     """Construct the exact-match response cache (#307) from config.
 
@@ -257,7 +291,7 @@ def _build_response_cache(config: Config) -> ResponseCache:
     if not namespace:
         api_key = getattr(getattr(config, "control_plane", None), "api_key", "") or ""
         if api_key:
-            namespace = hashlib.sha256(api_key.encode()).hexdigest()[:16]
+            namespace = _cache_namespace_from_api_key(api_key)
         else:
             if cache_cfg.enabled:
                 logger.warning(

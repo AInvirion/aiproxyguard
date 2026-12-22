@@ -6,9 +6,12 @@ repeat hits, saving the entire upstream call. Exact-match ONLY (no semantic) —
 defensible for correctness and privacy.
 
 Safety invariants (enforced here + in the pipeline):
-- Tenant isolation: every key is namespaced per deployment (a hash of the
-  control-plane API key) and includes provider/endpoint/model/params, so two
-  orgs sharing a Redis can never collide.
+- Tenant isolation: every key is namespaced per deployment (a domain-separated
+  BLAKE2b digest of the control-plane API key, see
+  ``server._cache_namespace_from_api_key``) and includes
+  provider/endpoint/model/params, so two orgs sharing a Redis can never
+  collide. The digest must stay deterministic across restarts and replicas or
+  the isolation fragments instead of holding.
 - Cacheable only when deterministic and side-effect-free: no tools/functions,
   no response_format, no multimodal content, non-streaming, and temperature==0
   or an explicit seed.
