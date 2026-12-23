@@ -206,6 +206,70 @@ class TestBuildResponseCache:
         assert c.enabled is True
         assert c.namespace not in ("", "default") and len(c.namespace) == 16
 
+    def test_namespace_is_deterministic_across_calls(self):
+        """The whole isolation design rests on this.
+
+        Replicas sharing one Redis derive the namespace independently. If the
+        derivation is not deterministic each process invents its own prefix,
+        the cache silently stops being shared, and the isolation it exists to
+        provide is gone. This is the test that forbids swapping in a salted
+        password KDF.
+        """
+        from aiproxyguard.config import CacheConfig
+        from aiproxyguard.server import _build_response_cache
+
+        def ns():
+            return _build_response_cache(
+                self._cfg(CacheConfig(enabled=True, redis_url="redis://x"), api_key="apg_secret")
+            ).namespace
+
+        assert ns() == ns() == ns()
+
+    def test_different_api_keys_get_different_namespaces(self):
+        from aiproxyguard.config import CacheConfig
+        from aiproxyguard.server import _build_response_cache
+
+        def ns(key):
+            return _build_response_cache(
+                self._cfg(CacheConfig(enabled=True, redis_url="redis://x"), api_key=key)
+            ).namespace
+
+        assert ns("org-a-key") != ns("org-b-key")
+
+    def test_namespace_is_domain_separated_not_a_bare_digest(self):
+        """Control for the domain separation, not a restatement of the code.
+
+        The namespace is published in every Redis key, so it must not be a
+        value anybody else computes over the same API key. Reverting to a bare
+        `sha256(api_key)[:16]` -- or to a bare blake2b with no `person` -- fails
+        here, which is the point: this test exists to be broken by that revert.
+        """
+        import hashlib
+
+        from aiproxyguard.config import CacheConfig
+        from aiproxyguard.server import _build_response_cache
+
+        key = "apg_secret"
+        got = _build_response_cache(
+            self._cfg(CacheConfig(enabled=True, redis_url="redis://x"), api_key=key)
+        ).namespace
+
+        assert got != hashlib.sha256(key.encode()).hexdigest()[:16]
+        assert got != hashlib.sha256(key.encode()).hexdigest()[:32]
+        assert got != hashlib.md5(key.encode()).hexdigest()[:16]
+        assert got != hashlib.blake2b(key.encode(), digest_size=8).hexdigest()
+
+    def test_namespace_width_is_unchanged(self):
+        """Redis key layout is `apgcache:<ns>:...`; the width has always been 16."""
+        from aiproxyguard.config import CacheConfig
+        from aiproxyguard.server import _build_response_cache
+
+        c = _build_response_cache(
+            self._cfg(CacheConfig(enabled=True, redis_url="redis://x"), api_key="apg_secret")
+        )
+        assert len(c.namespace) == 16
+        assert all(ch in "0123456789abcdef" for ch in c.namespace)
+
     def test_explicit_namespace_used(self):
         from aiproxyguard.config import CacheConfig
         from aiproxyguard.server import _build_response_cache
