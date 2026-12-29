@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.65] - 2026-12-29
+
+### Fixed
+- The image shipped with an old set of 47 rules from March. It now ships with the current free rules, so a proxy that isn't connected to the panel is properly protected, and so is one that has just started.
+- The image build stops when it can't download the rules, instead of quietly using the old ones.
+
 ## [0.2.64] - 2026-12-29
 
 ### Fixed
