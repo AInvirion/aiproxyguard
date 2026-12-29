@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- One rule the regex engine can't use no longer switches off all the others. The rule is skipped and logged as an error with its id.
+- One malformed rule in a bundle no longer blocks the whole update.
+- An update with no usable rules is refused, and the previous rules stay active.
+
 ## [0.2.62] - 2026-12-29
 
 ### Added

@@ -136,66 +136,97 @@ class HyperscanScanner(BaseRegexScanner):
         # scan() runs in thread pool workers while reload() is called from the
         # event loop, so we need synchronization to avoid corrupted state.
         self._lock = threading.RLock()
-        self._compile_database()
+        try:
+            self._compile_database()
+        except RuntimeError as e:
+            logger.error(f"Starting without regex rules: {e}")
+
+    @staticmethod
+    def _compile(expressions: list[bytes]) -> hyperscan.Database:
+        """Compile expressions into one database; match ids are list positions."""
+        import hyperscan
+
+        db = hyperscan.Database()
+        # HS_FLAG_CASELESS only - SOM_LEFTMOST removed to allow larger patterns
+        # Trade-off: We only get match end position, not start
+        db.compile(
+            expressions=expressions,
+            ids=list(range(len(expressions))),
+            flags=[hyperscan.HS_FLAG_CASELESS] * len(expressions),
+        )
+        return db
+
+    def _drop_rejected(self, patterns: list[tuple[str, Signature]]) -> list[tuple[str, Signature]]:
+        """Return the patterns Hyperscan accepts on their own, logging the others."""
+        import hyperscan
+
+        # Bundles of different tiers repeat rules, so try each pattern once
+        errors: dict[str, str | None] = {}
+        usable: list[tuple[str, Signature]] = []
+        for pattern, sig in patterns:
+            if pattern not in errors:
+                try:
+                    self._compile([pattern.encode("utf-8")])
+                    errors[pattern] = None
+                except hyperscan.error as e:
+                    errors[pattern] = str(e)
+            if errors[pattern] is None:
+                usable.append((pattern, sig))
+            else:
+                logger.error(f"Skipping a pattern of rule {sig.id}: {errors[pattern]}")
+        return usable
 
     def _compile_database(self) -> None:
-        """Compile all patterns into a Hyperscan database."""
+        """Compile all patterns into a Hyperscan database.
+
+        Hyperscan compiles the whole set or nothing, so when it refuses the set,
+        the patterns it can't use are found and left out. The new state is only
+        swapped in once it is complete.
+
+        Raises:
+            RuntimeError: There were patterns but no usable database could be built.
+                The previous rules stay active.
+        """
         import hyperscan
 
         patterns = self._signatures.all_patterns()
-        if not patterns:
-            self._db = None
-            self._pattern_map = []
-            self._unicode_fallback = []
-            return
-
-        self._pattern_map = []
-        self._unicode_fallback = []
-        expressions: list[bytes] = []
-        ids: list[int] = []
-        flags: list[int] = []
+        pattern_map: list[tuple[str, Signature]] = []
+        unicode_fallback: list[tuple[re.Pattern[str], str, Signature]] = []
 
         for pattern, sig in patterns:
             if _needs_unicode_fallback(pattern):
                 # Route to Python re to avoid Hyperscan byte-level miscompilation
                 try:
                     compiled = re.compile(pattern, re.IGNORECASE | re.UNICODE)
-                    self._unicode_fallback.append((compiled, pattern, sig))
-                    logger.debug(
-                        f"Pattern {pattern!r} routed to Unicode fallback (Hyperscan unsafe)"
-                    )
+                    unicode_fallback.append((compiled, pattern, sig))
                 except re.error as e:
-                    logger.warning(f"Failed to compile fallback pattern {pattern!r}: {e}")
-                continue
+                    logger.error(f"Skipping a pattern of rule {sig.id}: {e}")
+            else:
+                pattern_map.append((pattern, sig))
 
+        db: hyperscan.Database | None = None
+        if pattern_map:
             try:
-                # Encode pattern and add to compilation list
-                expressions.append(pattern.encode("utf-8"))
-                ids.append(len(self._pattern_map))
-                # HS_FLAG_CASELESS only - SOM_LEFTMOST removed to allow larger patterns
-                # Trade-off: We only get match end position, not start
-                flags.append(hyperscan.HS_FLAG_CASELESS)
-                self._pattern_map.append((pattern, sig))
-            except Exception as e:
-                logger.warning(f"Failed to prepare pattern {pattern!r}: {e}")
+                db = self._compile([p.encode("utf-8") for p, _ in pattern_map])
+            except hyperscan.error:
+                pattern_map = self._drop_rejected(pattern_map)
+                if pattern_map:
+                    try:
+                        db = self._compile([p.encode("utf-8") for p, _ in pattern_map])
+                    except hyperscan.error as e:
+                        raise RuntimeError(f"Hyperscan refused the rule set: {e}") from e
 
-        if not expressions:
-            self._db = None
-        else:
-            try:
-                self._db = hyperscan.Database()
-                self._db.compile(
-                    expressions=expressions,
-                    ids=ids,
-                    flags=flags,
-                )
-                logger.debug(
-                    f"Compiled {len(expressions)} patterns into Hyperscan database, "
-                    f"{len(self._unicode_fallback)} patterns using Unicode fallback"
-                )
-            except hyperscan.error as e:
-                logger.error(f"Failed to compile Hyperscan database: {e}")
-                self._db = None
+        if patterns and not pattern_map and not unicode_fallback:
+            raise RuntimeError(f"None of the {len(patterns)} patterns could be used")
+
+        with self._lock:
+            self._db = db
+            self._pattern_map = pattern_map
+            self._unicode_fallback = unicode_fallback
+        logger.debug(
+            f"Compiled {len(pattern_map)} patterns into Hyperscan database, "
+            f"{len(unicode_fallback)} patterns using Unicode fallback"
+        )
 
     def _get_scratch(self) -> hyperscan.Scratch | None:
         """Get or create a thread-local scratch space for the current database."""
@@ -292,10 +323,12 @@ class HyperscanScanner(BaseRegexScanner):
         return matches
 
     def reload(self, signatures: SignatureSet) -> None:
-        """Recompile database with new signatures."""
+        """Recompile database with new signatures.
+
+        Raises RuntimeError and keeps the previous rules if none can be used.
+        """
         self._signatures = signatures
-        with self._lock:
-            self._compile_database()
+        self._compile_database()
 
 
 class Re2Scanner(BaseRegexScanner):
