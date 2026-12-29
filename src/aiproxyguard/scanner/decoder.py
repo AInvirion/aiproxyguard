@@ -211,12 +211,19 @@ def _unleet_text(text: str, one: str) -> str:
     return "".join(out)
 
 
+_NOT_ASCII = re.compile(r"[^\x00-\x7f]")
+
+
+def _fold_character(match: re.Match[str]) -> str:
+    # One at a time, so a character that unfolds into a whole phrase is left
+    # as it is without switching the folding off for the letters around it
+    folded = unicodedata.normalize("NFKC", match.group(0))
+    return folded if len(folded) <= 4 else match.group(0)
+
+
 def _plain_letters(text: str) -> str:
     if not unicodedata.is_normalized("NFKC", text):
-        folded = unicodedata.normalize("NFKC", text)
-        # Some characters unfold into a whole phrase; that is not a disguised word
-        if len(folded) <= 2 * len(text):
-            text = folded
+        text = _NOT_ASCII.sub(_fold_character, text)
     text = _SPLIT_WORD.sub("", text)
     if "\\" in text:
         text = _ESCAPED_RUN.sub(lambda m: m.group(0)[1::2], text)

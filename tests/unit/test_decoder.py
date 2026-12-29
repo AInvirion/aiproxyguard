@@ -353,3 +353,7 @@ class TestUndisguise:
 
     def test_a_character_that_unfolds_into_a_phrase_is_left_folded(self) -> None:
         assert undisguise("\ufdfa" * 50) == "\ufdfa" * 50
+
+    def test_such_a_character_does_not_stop_the_letters_beside_it_being_read(self) -> None:
+        hidden = "\uff49\uff47\uff4e\uff4f\uff52\uff45 \uff41\uff4c\uff4c" + "\ufdfa" * 20
+        assert undisguise(hidden) == "ignore all" + "\ufdfa" * 20
