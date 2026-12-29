@@ -26,12 +26,12 @@ from openai import OpenAI
 client = OpenAI(api_key="sk-...", base_url="http://localhost:8080/openai/v1")
 ```
 
-Malicious prompts are blocked; normal requests pass through unchanged.
+Many known attacks are blocked; normal requests pass through unchanged.
 
 ## Tags
 
 - `latest` — most recent release
-- `X.Y.Z` — pinned version (e.g. `0.2.61`)
+- `X.Y.Z` — pinned version (e.g. `0.2.62`)
 - `X.Y` — latest patch of a minor line
 
 ## Security features

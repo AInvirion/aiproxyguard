@@ -1,0 +1,31 @@
+# Keeps the Docker Hub page in step with DOCKERHUB.md.
+# DOCKERHUB_TOKEN needs read/write/delete; a push-only token gets Forbidden here.
+name: Docker Hub Description
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - DOCKERHUB.md
+      - .github/workflows/dockerhub-description.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Sync Docker Hub README
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Update Docker Hub description
+        uses: peter-evans/dockerhub-description@v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ainvirion/aiproxyguard
+          readme-filepath: ./DOCKERHUB.md
+          short-description: "LLM security proxy — block prompt injection and cut LLM token spend"
