@@ -438,7 +438,9 @@ class RequestPipeline:
             # Run CPU-bound scanning in thread pool with timeout
             timeout_s = config.security.scanner_timeout_ms / 1000.0
             scan_result = await asyncio.wait_for(
-                self._scanner.scan_async(text),
+                self._scanner.scan_async(
+                    text, disabled_categories=self._policy.disabled_categories
+                ),
                 timeout=timeout_s,
             )
             scan_duration = time.monotonic() - scan_start
@@ -795,7 +797,11 @@ class RequestPipeline:
             # Run CPU-bound scanning in thread pool with timeout
             timeout_s = config.security.scanner_timeout_ms / 1000.0
             scan_result = await asyncio.wait_for(
-                asyncio.to_thread(response_scanner.scan, response_text),
+                asyncio.to_thread(
+                    response_scanner.scan,
+                    response_text,
+                    disabled_categories=self._policy.disabled_categories,
+                ),
                 timeout=timeout_s,
             )
             scan_duration = time.monotonic() - scan_start

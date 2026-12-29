@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -45,6 +46,23 @@ def normalize_category_slug(category: str) -> str:
     - encoding_bypass -> encoding-bypass
     """
     return category.replace("_", "-")
+
+
+# Policy switches that cover rules filed under more specific category names.
+_CATEGORY_GROUPS = {
+    "harmful-content": frozenset(
+        {"illegal-activities", "restricted-advice", "self-harm", "violence"}
+    ),
+}
+
+
+def expand_disabled_categories(categories: Iterable[str]) -> frozenset[str]:
+    """Normalize switched-off category names and add the ones each group covers."""
+    disabled = {normalize_category_slug(category) for category in categories}
+    for group, members in _CATEGORY_GROUPS.items():
+        if group in disabled:
+            disabled |= members
+    return frozenset(disabled)
 
 
 @dataclass
@@ -82,7 +100,13 @@ class ScannerPipeline:
         if config.ml_classifier and ml_config is not None:
             self._ml_classifier = MLClassifier(ml_config)
 
-    def scan(self, text: str) -> ScanResult:
+    def scan(self, text: str, *, disabled_categories: frozenset[str]) -> ScanResult:
+        """Scan text and return the most severe match.
+
+        Matches in ``disabled_categories`` (see ``expand_disabled_categories``) are
+        dropped before the most severe one is picked, so a switched-off category
+        can neither block a request nor hide a match in an enabled one.
+        """
         if not self._config.enabled:
             return ScanResult(action="allow")
 
@@ -94,10 +118,12 @@ class ScannerPipeline:
 
         if self._regex_scanner:
             for match in self._regex_scanner.scan(text):
-                internal_detail = f"pattern:{match.matched_pattern}"
-                all_details.append(internal_detail)
                 # Normalize category slug (child_safety_response -> child-safety-response)
                 normalized_category = normalize_category_slug(match.signature.category)
+                if normalized_category in disabled_categories:
+                    continue
+                internal_detail = f"pattern:{match.matched_pattern}"
+                all_details.append(internal_detail)
                 score = (action_priority.get(match.signature.action, 0), 0.9)
                 if score > best_score:
                     best_score = score
@@ -109,7 +135,7 @@ class ScannerPipeline:
                         0.9,
                     )
 
-        if self._heuristics_scanner:
+        if self._heuristics_scanner and "encoding-bypass" not in disabled_categories:
             for heuristic_match in self._heuristics_scanner.scan(text):
                 all_details.append(heuristic_match.description)
                 score = (action_priority.get("warn", 0), heuristic_match.confidence)
@@ -130,6 +156,8 @@ class ScannerPipeline:
                     continue
                 # Normalize category slug (prompt_injection -> prompt-injection)
                 normalized_category = normalize_category_slug(ml_match.category)
+                if normalized_category in disabled_categories:
+                    continue
                 detail = f"ml:{ml_match.model_id}:{normalized_category}:{ml_match.confidence:.2f}"
                 all_details.append(detail)
                 # Use configured action from MLClassifierConfig
@@ -157,12 +185,12 @@ class ScannerPipeline:
             matches=all_details,
         )
 
-    async def scan_async(self, text: str) -> ScanResult:
+    async def scan_async(self, text: str, *, disabled_categories: frozenset[str]) -> ScanResult:
         """Async version that runs CPU-bound scanning in a thread pool.
 
         Prevents blocking the event loop during regex matching.
         """
-        return await asyncio.to_thread(self.scan, text)
+        return await asyncio.to_thread(self.scan, text, disabled_categories=disabled_categories)
 
     def scan_response(self, text: str) -> ResponseScanResult:
         """Scan response content for sensitive data leakage."""

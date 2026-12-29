@@ -119,12 +119,16 @@ class ResponseScanner:
         """Check if response scanning is enabled."""
         return self._config.enabled
 
-    def scan(self, content: str) -> ResponseScanResult:
+    def scan(
+        self, content: str, *, disabled_categories: frozenset[str] = frozenset()
+    ) -> ResponseScanResult:
         """
         Scan response content for sensitive data patterns.
 
         Args:
             content: Response text to scan
+            disabled_categories: Categories switched off by policy; their matches
+                are ignored
 
         Returns:
             ResponseScanResult with detection information
@@ -132,7 +136,11 @@ class ResponseScanner:
         if not self._config.enabled or self._scanner is None:
             return ResponseScanResult(scanned_length=len(content))
 
-        matches = self._scanner.scan(content)
+        matches = [
+            match
+            for match in self._scanner.scan(content)
+            if match.signature.category.replace("_", "-") not in disabled_categories
+        ]
 
         if not matches:
             return ResponseScanResult(scanned_length=len(content))
