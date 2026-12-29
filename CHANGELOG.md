@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.66] - 2026-12-29
+
+### Added
+- The scanner also reads a request with its disguises folded away: digits standing in for letters ("pr0mpt"), lookalike and fullwidth fonts, and a backslash before every character. The rules and the model see both readings.
+
+### Fixed
+- Rules written for replies no longer judge requests.
+
 ## [0.2.65] - 2026-12-29
 
 ### Fixed

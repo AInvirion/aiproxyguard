@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from aiproxyguard.config import MLClassifierConfig, ScannerConfig
     from aiproxyguard.signatures.models import SignatureSet
 from aiproxyguard.logging import get_logger
+from aiproxyguard.scanner.decoder import undisguised_variants
 from aiproxyguard.scanner.heuristics import HeuristicsScanner
 from aiproxyguard.scanner.ml import MLClassifier
 from aiproxyguard.scanner.regex import RegexScanner
@@ -36,6 +37,13 @@ logger = get_logger("scanner.pipeline")
 # applied later would overwrite a higher one, so an enterprise account could
 # end up running the pro model. We keep the highest tier active.
 _ML_TIER_RANK = {"free": 0, "pro": 1, "enterprise": 2}
+
+
+def _request_rules(signatures: SignatureSet) -> SignatureSet:
+    """The rules that judge a request: all but those written for replies only."""
+    from aiproxyguard.signatures.models import SignatureSet as Rules
+
+    return Rules(signatures=[s for s in signatures.signatures if s.scan_target != "response"])
 
 
 def normalize_category_slug(category: str) -> str:
@@ -92,7 +100,7 @@ class ScannerPipeline:
         # Used to keep the highest entitled tier active across model syncs.
         self._ml_model_tier_rank: int = -1
         if config.regex:
-            self._regex_scanner = RegexScanner(signatures)
+            self._regex_scanner = RegexScanner(_request_rules(signatures))
         if config.heuristics:
             self._heuristics_scanner = HeuristicsScanner()
         if config.response.enabled:
@@ -115,9 +123,20 @@ class ScannerPipeline:
         best: tuple[str, str, str | None, str, float] | None = None
         best_score: tuple[int, float] = (-1, -1.0)
         all_details: list[str] = []
+        regex_matches: list[Any] = []
+
+        # Text with its disguises folded away, read by the rules and the model as well
+        readings = [text, *undisguised_variants(text)]
 
         if self._regex_scanner:
-            for match in self._regex_scanner.scan(text):
+            seen: set[tuple[str, str]] = set()
+            for reading in readings:
+                for match in self._regex_scanner.scan(reading):
+                    key = (match.signature.id, match.matched_pattern)
+                    if key not in seen:
+                        seen.add(key)
+                        regex_matches.append(match)
+            for match in regex_matches:
                 # Normalize category slug (child_safety_response -> child-safety-response)
                 normalized_category = normalize_category_slug(match.signature.category)
                 if normalized_category in disabled_categories:
@@ -150,7 +169,9 @@ class ScannerPipeline:
                     )
 
         if self._ml_classifier and self._ml_classifier.is_available():
-            for ml_match in self._ml_classifier.predict(text):
+            for ml_match in (
+                m for reading in readings for m in self._ml_classifier.predict(reading)
+            ):
                 # Skip non-threat categories (e.g., "safe", "benign")
                 if ml_match.category.lower() in ("safe", "benign", "normal", "clean"):
                     continue
@@ -215,7 +236,7 @@ class ScannerPipeline:
     def reload(self, signatures: SignatureSet) -> None:
         self._signatures = signatures
         if self._regex_scanner:
-            self._regex_scanner.reload(signatures)
+            self._regex_scanner.reload(_request_rules(signatures))
         if self._response_scanner:
             self._response_scanner.reload(signatures)
         # ML classifier reload is handled separately via reload_ml_model

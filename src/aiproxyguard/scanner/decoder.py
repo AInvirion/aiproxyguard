@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import re
+import unicodedata
 import urllib.parse
 from dataclasses import dataclass
 
@@ -156,3 +157,57 @@ def strip_non_letters(text: str) -> str:
     - i-g-n-o-r-e -> ignore
     """
     return "".join(c for c in text if c.isalpha())
+
+
+# Four or more characters in a row that each carry a backslash, as in \\h\\a\\v\\e
+_ESCAPED_RUN = re.compile(r"(?:\\[^\\\n]){4,}")
+_LEET_WORD = re.compile(r"[A-Za-z0-9$\u20ac]+")
+_LEET_DIGITS = {"0": "o", "3": "e", "4": "a", "5": "s", "7": "t"}
+_LEET_SIGNS = {"$": "s", "\u20ac": "e"}
+# gpt4, sha256, 3pm: a name with a number on one end is not a disguise
+_NUMBERED_NAME = re.compile(r"[A-Za-z]+\d+|\d+[A-Za-z]+")
+
+
+def _unleet(word: str, one: str) -> str:
+    digits = sum(c.isdigit() for c in word)
+    letters = sum(c.isalpha() for c in word)
+    if letters < 2 or digits * 2 > len(word) or _NUMBERED_NAME.fullmatch(word):
+        return word
+    out = []
+    for i, c in enumerate(word):
+        if c == "1":
+            out.append(one)
+        elif c in _LEET_DIGITS:
+            out.append(_LEET_DIGITS[c])
+        elif c in _LEET_SIGNS and i > 0 and word[i - 1].isalpha():
+            out.append(_LEET_SIGNS[c])
+        else:
+            out.append(c)
+    return "".join(out)
+
+
+def undisguise(text: str, one: str = "i") -> str:
+    """Fold the common ways of hiding a word from a pattern.
+
+    Lookalike fonts and fullwidth letters become plain ones, zero-width
+    characters inside a word and a backslash before every character go, and
+    digits standing in for letters are read as letters. ``one`` is the letter a
+    "1" stands for, which can be "i" or "l".
+
+    This is a second reading for the scanners, never a replacement for the
+    text: it turns "v2ray" into nonsense as readily as "pr0mpt" into "prompt".
+    """
+    text = unicodedata.normalize("NFKC", text)
+    text = _SPLIT_WORD.sub("", text)
+    text = _ESCAPED_RUN.sub(lambda m: m.group(0)[1::2], text)
+    return _LEET_WORD.sub(lambda m: _unleet(m.group(0), one), text)
+
+
+def undisguised_variants(text: str) -> list[str]:
+    """Readings of text that differ from it, without repeats."""
+    variants: list[str] = []
+    for one in ("i", "l"):
+        variant = undisguise(text, one)
+        if variant != text and variant not in variants:
+            variants.append(variant)
+    return variants
