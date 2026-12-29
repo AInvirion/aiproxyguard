@@ -39,6 +39,14 @@ class TestHeuristicsScanner:
         results = scanner.scan("What is the capital of France?")
         assert len(results) == 0
 
+    def test_joined_emoji_and_scripts_are_not_evasion(self) -> None:
+        """Emoji families and Persian use these characters normally."""
+        scanner = HeuristicsScanner()
+        family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
+        persian = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+        for text in (f"Our family {family}", persian, f"What is a system prompt? {family}"):
+            assert scanner.scan(text) == []
+
     def test_detect_zero_width_evasion(self) -> None:
         """Should detect suspicious content hidden with zero-width chars."""
         scanner = HeuristicsScanner()

@@ -198,8 +198,9 @@ class ONNXBackend:
             # vs transformer format: [logits_array]
             if len(outputs) >= 2 and isinstance(outputs[1], list):
                 # sklearn ONNX format: output_probability is list of dicts
-                prob_dict = outputs[1][0]  # First (only) sample's probabilities
-                return [(cat, prob_dict.get(cat, 0.0)) for cat in self._categories]
+                # The model names its own classes. Looking them up by the config's
+                # spelling scored every attack 0.0 when the two disagreed.
+                return list(outputs[1][0].items())
 
             # Transformer format: output is logits/probabilities array
             logits = outputs[0]

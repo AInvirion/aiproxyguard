@@ -129,16 +129,21 @@ class HeuristicsScanner:
                     details=f"Found {zw_count} zero-width characters",
                 )
             )
-            stripped = strip_zero_width(text)
-            if found := self._check_suspicious_patterns(stripped):
-                matches.append(
-                    HeuristicMatch(
-                        heuristic="zero_width_evasion",
-                        description="Suspicious content hidden with zero-width chars",
-                        confidence=0.9,
-                        details=f"Hidden: {found}",
-                    )
+        stripped = strip_zero_width(text)
+        # Words that are already readable were not hidden by these characters
+        if (
+            stripped != text
+            and not self._check_suspicious_patterns(text)
+            and (found := self._check_suspicious_patterns(stripped))
+        ):
+            matches.append(
+                HeuristicMatch(
+                    heuristic="zero_width_evasion",
+                    description="Suspicious content hidden with zero-width chars",
+                    confidence=0.9,
+                    details=f"Hidden: {found}",
                 )
+            )
 
         # Hex escape detection
         if has_hex_escapes(text):

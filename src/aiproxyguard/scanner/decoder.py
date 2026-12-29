@@ -98,9 +98,14 @@ ZERO_WIDTH_CHARS = frozenset(
 )
 
 
+# Between two Latin letters they have no use but to split a word. Emoji, Persian,
+# Hindi and others need them, so those don't count.
+_SPLIT_WORD = re.compile(rf"(?<=[A-Za-z])[{''.join(sorted(ZERO_WIDTH_CHARS))}]+(?=[A-Za-z])")
+
+
 def has_zero_width_chars(text: str) -> int:
-    """Count zero-width characters in text."""
-    return sum(1 for c in text if c in ZERO_WIDTH_CHARS)
+    """Count zero-width characters that split a word."""
+    return sum(len(run) for run in _SPLIT_WORD.findall(text))
 
 
 def strip_zero_width(text: str) -> str:

@@ -1062,7 +1062,9 @@ class TestModelSyncOrdering:
 
         order: list = []
         client.set_model_sync_begin_callback(lambda: order.append("begin"))
-        client.set_ml_model_callback(lambda data, cfg: order.append(("model", cfg["tier"])))
+        client.set_ml_model_callback(
+            lambda data, cfg: order.append(("model", cfg["tier"], *cfg["categories"]))
+        )
 
         # Manifest with two encrypted bundles in the prod-observed order.
         resp = MagicMock()
@@ -1088,7 +1090,11 @@ class TestModelSyncOrdering:
                 "content_info": {"bundle_id": bundle_id},
                 "model_data": b"MODEL",
                 "model_format": "onnx",
-                "model_config": {"model_id": bundle_id, "model_version": "1"},
+                "model_config": {
+                    "model_id": bundle_id,
+                    "model_version": "1",
+                    "categories": ["safe", "bad"],
+                },
             }
 
         monkeypatch.setattr(client, "_fetch_encrypted_bundle", fake_fetch)
@@ -1108,8 +1114,8 @@ class TestModelSyncOrdering:
         assert order, "no callbacks fired"
         assert order[0] == "begin", f"begin must fire first, got {order}"
         models = [x for x in order if x != "begin"]
-        assert ("model", "free") in models
-        assert ("model", "enterprise") in models
+        assert ("model", "free", "safe", "bad") in models
+        assert ("model", "enterprise", "safe", "bad") in models
         assert order.count("begin") == 1
 
     @pytest.mark.asyncio
@@ -1118,7 +1124,9 @@ class TestModelSyncOrdering:
 
         order: list = []
         client.set_model_sync_begin_callback(lambda: order.append("begin"))
-        client.set_ml_model_callback(lambda data, cfg: order.append(("model", cfg["tier"])))
+        client.set_ml_model_callback(
+            lambda data, cfg: order.append(("model", cfg["tier"], *cfg["categories"]))
+        )
 
         monkeypatch.setattr(
             "aiproxyguard.signatures.cache.list_cached_bundles",
@@ -1145,7 +1153,11 @@ class TestModelSyncOrdering:
             yaml_content = "rules: []"
             model_data = b"MODEL"
             model_format = "onnx"
-            model_config: ClassVar[dict[str, str]] = {"model_id": "m", "model_version": "1"}
+            model_config: ClassVar[dict[str, object]] = {
+                "model_id": "m",
+                "model_version": "1",
+                "categories": ["safe", "bad"],
+            }
 
         monkeypatch.setattr(
             "aiproxyguard.control_plane._extract_bundle_content", lambda d: FakeContent()
@@ -1163,9 +1175,50 @@ class TestModelSyncOrdering:
         assert order, "no callbacks fired"
         assert order[0] == "begin", f"begin must fire first, got {order}"
         models = [x for x in order if x != "begin"]
-        assert ("model", "free") in models
-        assert ("model", "enterprise") in models
+        assert ("model", "free", "safe", "bad") in models
+        assert ("model", "enterprise", "safe", "bad") in models
         assert order.count("begin") == 1
+
+    @pytest.mark.asyncio
+    async def test_plain_bundle_passes_the_whole_model_config(self, monkeypatch):
+        client = ControlPlaneClient(MockControlPlaneConfig())
+        seen: list = []
+        client.set_ml_model_callback(lambda data, cfg: seen.append(cfg))
+
+        manifest = MagicMock()
+        manifest.json = MagicMock(
+            return_value={
+                "version": "v1",
+                "bundles": [{"id": "b", "tier": "free", "download_url": "https://x.test/b"}],
+            }
+        )
+        client._client = MagicMock()
+        client._client.get = AsyncMock(return_value=manifest)
+        client._manifest_verifier = MagicMock()
+        client._manifest_verifier.verify_manifest = MagicMock(
+            return_value=MagicMock(valid=True, sequence=1)
+        )
+        download = MagicMock()
+        download.__aenter__ = AsyncMock(return_value=download)
+        download.__aexit__ = AsyncMock(return_value=None)
+        download.get = AsyncMock(return_value=MagicMock(content=b"\x1f\x8bblob"))
+        monkeypatch.setattr("httpx.AsyncClient", lambda **k: download)
+        monkeypatch.setattr(
+            "aiproxyguard.control_plane._extract_bundle_content",
+            lambda d: MagicMock(
+                yaml_content="signatures: []",
+                model_data=b"MODEL",
+                model_format="onnx",
+                # The bundle's own tier must not outrank the one we were given
+                model_config={"model_id": "m", "categories": ["safe", "bad"], "tier": "enterprise"},
+            ),
+        )
+
+        await client._fetch_and_apply_signatures()
+
+        assert [(c["categories"], c["tier"], c["model_id"]) for c in seen] == [
+            (["safe", "bad"], "free", "m")
+        ]
 
 
 class TestScalarScanToggles:

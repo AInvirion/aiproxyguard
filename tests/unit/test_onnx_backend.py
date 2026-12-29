@@ -173,6 +173,19 @@ class TestONNXBackendWithMock:
         assert results[1] == ("prompt_injection", 0.8)
         assert results[2] == ("jailbreak", 0.1)
 
+    def test_predict_uses_the_names_the_model_answers_with(self, mock_onnxruntime: tuple) -> None:
+        """A config that spells a category differently must not turn an attack into 0.0."""
+        _mock_ort, mock_session = mock_onnxruntime
+        mock_session.run.return_value = [["x"], [{"safe": 0.1, "prompt_injection": 0.9}]]
+
+        from aiproxyguard.scanner.ml.onnx_backend import ONNXBackend
+
+        backend = ONNXBackend()
+        backend._session = mock_session
+        for categories in ([], ["safe", "prompt-injection"]):
+            backend._categories = categories
+            assert dict(backend.predict("test input")) == {"safe": 0.1, "prompt_injection": 0.9}
+
     def test_predict_with_softmax(self, mock_onnxruntime: tuple) -> None:
         """Test prediction with logits requiring softmax."""
         import numpy as np

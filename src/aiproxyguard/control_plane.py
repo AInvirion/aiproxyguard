@@ -914,11 +914,10 @@ class ControlPlaneClient:
                             self._ml_model_callback(
                                 model_data,
                                 {
+                                    **model_config,
                                     "bundle_id": bundle_id,
                                     "tier": tier,
                                     "format": model_format,
-                                    "model_id": model_config.get("model_id"),
-                                    "model_version": model_config.get("model_version"),
                                 },
                             )
                 else:
@@ -961,11 +960,10 @@ class ControlPlaneClient:
                                 self._ml_model_callback(
                                     model_data,
                                     {
+                                        **model_config,
                                         "bundle_id": bundle_id,
                                         "tier": tier,
                                         "format": model_format,
-                                        "model_id": model_config.get("model_id"),
-                                        "model_version": model_config.get("model_version"),
                                     },
                                 )
                         else:
@@ -1302,11 +1300,10 @@ class ControlPlaneClient:
                     self._ml_model_callback(
                         model_data,
                         {
+                            **model_config,
                             "bundle_id": bundle_id,
                             "tier": tier,
                             "format": model_format,
-                            "model_id": model_config.get("model_id"),
-                            "model_version": model_config.get("model_version"),
                         },
                     )
             except Exception as e:
