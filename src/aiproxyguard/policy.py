@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from aiproxyguard.scanner.pipeline import expand_disabled_categories
+
 if TYPE_CHECKING:
     from aiproxyguard.scanner.pipeline import ScanResult
 
@@ -45,6 +47,7 @@ class PolicyEngine:
 
         self.default_action = default_action
         self.categories = categories or {}
+        self.disabled_categories: frozenset[str] = frozenset()
         self.allowlists = allowlists or []
 
         # Build allowlist index (merge categories for duplicate client_ids)
@@ -124,6 +127,7 @@ class PolicyEngine:
             config: Policy config dict with keys:
                 - default_action: Default action for unmatched categories
                 - categories: Per-category action and threshold overrides
+                - disabled_categories: Categories switched off entirely
                 - allowlists: Client allowlist configurations
         """
         VALID_ACTIONS = frozenset({"allow", "log", "warn", "block"})
@@ -134,6 +138,7 @@ class PolicyEngine:
 
         self.default_action = default_action
         self.categories = config.get("categories", {})
+        self.disabled_categories = expand_disabled_categories(config.get("disabled_categories", ()))
         self.allowlists = config.get("allowlists", [])
 
         # Rebuild allowlist index

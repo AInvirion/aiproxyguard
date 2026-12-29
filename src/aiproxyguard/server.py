@@ -40,7 +40,7 @@ from aiproxyguard.metrics import MetricsCollector
 from aiproxyguard.pipeline import PipelineRequest, RequestPipeline, UpstreamTarget
 from aiproxyguard.policy import PolicyEngine
 from aiproxyguard.router import Router
-from aiproxyguard.scanner.pipeline import ScannerPipeline
+from aiproxyguard.scanner.pipeline import ScannerPipeline, expand_disabled_categories
 from aiproxyguard.signatures.loader import get_signature_version, load_signatures
 from aiproxyguard.signatures.models import SignatureSet
 
@@ -408,6 +408,7 @@ async def check_handler(request: web.Request) -> web.Response:
     app = request.app
     config: Config = app["config"]
     scanner: ScannerPipeline = app["scanner"]
+    policy: PolicyEngine = app["policy"]
     signatures: SignatureSet = app["signatures"]
     metrics: MetricsCollector = app["metrics"]
 
@@ -434,12 +435,33 @@ async def check_handler(request: web.Request) -> web.Response:
             status=400,
         )
 
+    # A caller checking text on someone else's behalf sends that party's own
+    # switched-off categories (an empty list means none). Only without the field
+    # does this proxy's policy apply.
+    requested_disabled = body.get("disabled_categories")
+    if requested_disabled is None:
+        disabled_categories = policy.disabled_categories
+    elif isinstance(requested_disabled, list) and all(
+        isinstance(category, str) for category in requested_disabled
+    ):
+        disabled_categories = expand_disabled_categories(requested_disabled)
+    else:
+        return web.json_response(
+            {
+                "error": {
+                    "type": "invalid_request",
+                    "message": "Field 'disabled_categories' must be a list of strings",
+                }
+            },
+            status=400,
+        )
+
     # Run scanner with timeout
     scan_start = time.monotonic()
     try:
         timeout_s = config.security.scanner_timeout_ms / 1000.0
         scan_result = await asyncio.wait_for(
-            scanner.scan_async(text),
+            scanner.scan_async(text, disabled_categories=disabled_categories),
             timeout=timeout_s,
         )
         scan_duration = time.monotonic() - scan_start

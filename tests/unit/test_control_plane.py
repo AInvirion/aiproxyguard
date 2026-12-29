@@ -221,7 +221,17 @@ class TestControlPlaneClient:
         assert translated["categories"]["prompt_injection"]["action"] == "warn"
         assert translated["categories"]["prompt_injection"]["threshold"] == 0.7
         assert "disabled_cat" not in translated["categories"]
+        assert translated["disabled_categories"] == ["disabled_cat"]
         assert translated["allowlists"] == [{"pattern": "test-*"}]
+
+    def test_translate_policy_config_categories_format_carries_disabled(self):
+        """The older categories format reports switched-off categories too."""
+        client = ControlPlaneClient(MockControlPlaneConfig())
+        translated = client._translate_policy_config(
+            {"categories": {"jailbreak": {"enabled": True}, "pii": {"enabled": False}}}
+        )
+        assert list(translated["categories"]) == ["jailbreak"]
+        assert translated["disabled_categories"] == ["pii"]
 
     def test_set_callbacks(self):
         """Callbacks should be settable."""

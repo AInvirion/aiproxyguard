@@ -432,3 +432,16 @@ class TestResponseBlockedError:
 
         assert error.scan_result == result
         assert "SSN detected" in str(error)
+
+
+def test_switched_off_category_is_ignored_in_responses(response_signatures: SignatureSet) -> None:
+    """An off category neither blocks a response nor hides a match in an enabled one."""
+    scanner = ResponseScanner(ResponseScannerConfig(enabled=True), response_signatures)
+    ssn = "SSN 123-45-6789"
+    assert scanner.scan(ssn).blocked
+    assert not scanner.scan(ssn, disabled_categories=frozenset({"pii"})).has_detections
+
+    both = ssn + " key sk-" + "a" * 32
+    assert scanner.scan(both).category == "pii"
+    result = scanner.scan(both, disabled_categories=frozenset({"pii"}))
+    assert result.blocked and result.category == "data_exfil"

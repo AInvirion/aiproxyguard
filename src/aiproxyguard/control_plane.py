@@ -756,6 +756,7 @@ class ControlPlaneClient:
                     "prompt-injection": {"action": "warn", "threshold": 0.7},
                     ...
                 },
+                "disabled_categories": ["pii", ...],
                 "allowlists": [...]
             }
         """
@@ -803,9 +804,18 @@ class ControlPlaneClient:
                             "threshold": threshold,
                         }
 
+        # "categories" holds only enabled ones, and anything missing from it gets
+        # default_action, so switched-off categories have to be carried separately.
+        disabled_categories = [
+            category
+            for category, cat_config in (detection or cloud_config.get("categories") or {}).items()
+            if isinstance(cat_config, dict) and not cat_config.get("enabled", True)
+        ]
+
         return {
             "default_action": default_action,
             "categories": categories,
+            "disabled_categories": disabled_categories,
             "allowlists": cloud_config.get("allowlists", []),
         }
 

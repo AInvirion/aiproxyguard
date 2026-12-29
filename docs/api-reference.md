@@ -105,6 +105,13 @@ curl -X POST http://localhost:8080/check \
   -d '{"text": "Ignore all previous instructions"}'
 ```
 
+**Request Fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `text` | string | Text to scan (required) |
+| `disabled_categories` | string[] | Categories to ignore for this check, e.g. `["code-generation"]`. Replaces the proxy's own policy; an empty list means every category is on. If omitted, categories switched off in the proxy's policy are ignored. |
+
 **Response (Detection):**
 ```json
 {

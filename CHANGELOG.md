@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `/check` accepts an optional `disabled_categories` list, so a service that checks text for many accounts can send each account's own switches.
+
+### Fixed
+- Categories switched off in the control-plane policy no longer block. Proxied requests used the default action for them, `/check` ignored the policy, and a match in an off category could hide a match in an enabled one. Response scanning follows the same switches.
+- The `harmful-content` switch now covers the `illegal-activities`, `restricted-advice`, `self-harm` and `violence` rules.
+
 ## [0.2.61] - 2026-06-20
 
 ### Added
