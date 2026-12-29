@@ -31,7 +31,7 @@ Many known attacks are blocked; normal requests pass through unchanged.
 ## Tags
 
 - `latest` — most recent release
-- `X.Y.Z` — pinned version (e.g. `0.2.64`)
+- `X.Y.Z` — pinned version (e.g. `0.2.65`)
 - `X.Y` — latest patch of a minor line
 
 ## Security features
