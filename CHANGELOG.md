@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.64] - 2026-12-29
+
+### Fixed
+
+- The enterprise model that comes with the signatures was loaded and never heard: the names of its
+  answers were dropped on the way in, so it scored nothing. It now takes part in every scan.
+- Emoji made of several people, and languages such as Persian and Hindi, are no longer flagged as
+  hidden text. Invisible characters inside a Latin word still are.
+
 ## [0.2.63] - 2026-12-29
 
 ### Fixed

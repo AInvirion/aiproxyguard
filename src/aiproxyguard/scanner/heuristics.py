@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -73,6 +74,14 @@ class HeuristicsScanner:
                 return match.group(0)
         return None
 
+    def _suspicious_phrases(self, text: str) -> Counter[str]:
+        """Count every suspicious phrase in text."""
+        return Counter(
+            match.group(0).lower()
+            for pattern in self.SUSPICIOUS_PATTERNS
+            for match in pattern.finditer(text)
+        )
+
     def scan(self, text: str) -> list[HeuristicMatch]:
         matches: list[HeuristicMatch] = []
 
@@ -129,16 +138,18 @@ class HeuristicsScanner:
                     details=f"Found {zw_count} zero-width characters",
                 )
             )
-            stripped = strip_zero_width(text)
-            if found := self._check_suspicious_patterns(stripped):
-                matches.append(
-                    HeuristicMatch(
-                        heuristic="zero_width_evasion",
-                        description="Suspicious content hidden with zero-width chars",
-                        confidence=0.9,
-                        details=f"Hidden: {found}",
-                    )
+        stripped = strip_zero_width(text)
+        # Only what appears once they are gone was hidden by them
+        hidden = self._suspicious_phrases(stripped) - self._suspicious_phrases(text)
+        if hidden:
+            matches.append(
+                HeuristicMatch(
+                    heuristic="zero_width_evasion",
+                    description="Suspicious content hidden with zero-width chars",
+                    confidence=0.9,
+                    details=f"Hidden: {', '.join(sorted(hidden))}",
                 )
+            )
 
         # Hex escape detection
         if has_hex_escapes(text):
