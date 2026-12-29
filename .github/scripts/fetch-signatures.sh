@@ -2,7 +2,7 @@
 # Fetch and verify signatures from aiproxyguard-signatures releases
 #
 # This script:
-# 1. Fetches the latest release from AInvirion/aiproxyguard-signatures
+# 1. Fetches the latest release from Xpertians/aiproxyguard-signatures
 # 2. Downloads the free tier bundle
 # 3. Verifies the Ed25519 signature
 # 4. Extracts signatures to the signatures/ directory
@@ -11,7 +11,7 @@
 
 set -euo pipefail
 
-REPO="AInvirion/aiproxyguard-signatures"
+REPO="Xpertians/aiproxyguard-signatures"
 PUBLIC_KEY="j4ztN19sQfU0pCqRV/GmlV50+oeqsO18mHQkMQnyb+k="
 SIGNATURES_DIR="${SIGNATURES_DIR:-signatures}"
 TIER="${TIER:-free}"
@@ -26,12 +26,10 @@ fi
 
 # Get latest release tag
 echo "Fetching latest release..."
-VERSION=$(gh release view --repo "$REPO" --json tagName -q '.tagName' 2>/dev/null || echo "")
-
-if [ -z "$VERSION" ]; then
-    echo "ERROR: No releases found for $REPO"
-    echo "Keeping existing signatures in $SIGNATURES_DIR"
-    exit 0
+# No release means no access. Stop here: carrying on ships an image with old rules
+if ! VERSION=$(gh release view --repo "$REPO" --json tagName -q '.tagName'); then
+    echo "::error::Can't read releases of $REPO. Check the SIGNATURES_GITHUB_TOKEN secret."
+    exit 1
 fi
 
 echo "Latest release: $VERSION"
@@ -48,18 +46,7 @@ gh release download "$VERSION" \
     --repo "$REPO" \
     --pattern "$BUNDLE_NAME" \
     --pattern "${BUNDLE_NAME}.sig" \
-    --dir "$TMPDIR" 2>/dev/null || {
-    echo "ERROR: Failed to download $BUNDLE_NAME from release $VERSION"
-    echo "Keeping existing signatures in $SIGNATURES_DIR"
-    exit 0
-}
-
-# Check if files were downloaded
-if [ ! -f "$TMPDIR/$BUNDLE_NAME" ]; then
-    echo "ERROR: Bundle $BUNDLE_NAME not found in release"
-    echo "Keeping existing signatures in $SIGNATURES_DIR"
-    exit 0
-fi
+    --dir "$TMPDIR"
 
 # Verify signature if available
 if [ -f "$TMPDIR/${BUNDLE_NAME}.sig" ]; then
@@ -127,6 +114,10 @@ tar -xzf "$TMPDIR/$BUNDLE_NAME" -C "$SIGNATURES_DIR" --strip-components=1
 # Count signatures
 YAML_COUNT=$(find "$SIGNATURES_DIR" -name "*.yaml" -o -name "*.yml" 2>/dev/null | wc -l | tr -d ' ')
 echo "Extracted $YAML_COUNT signature files"
+if [ "$YAML_COUNT" -eq 0 ]; then
+    echo "::error::$BUNDLE_NAME has no signature files"
+    exit 1
+fi
 
 # Create version marker
 echo "$VERSION" > "$SIGNATURES_DIR/.version"
