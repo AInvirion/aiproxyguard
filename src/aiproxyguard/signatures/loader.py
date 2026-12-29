@@ -34,9 +34,11 @@ logger = logging.getLogger(__name__)
 
 def _parse_signature(data: dict[str, Any]) -> Signature:
     # Support both 'pattern' (single string) and 'patterns' (list) formats
-    patterns = data.get("patterns", [])
+    patterns = data.get("patterns") or []
     if not patterns and "pattern" in data:
         patterns = [data["pattern"]]
+    if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):
+        raise ValueError(f"patterns of rule {data['id']} must be a list of strings")
     # Category defaults to 'unknown' if not provided (backwards compatibility)
     category = data.get("category", "unknown")
     return Signature(
@@ -120,81 +122,57 @@ def parse_signatures_from_bundles(bundles: list[dict[str, Any]]) -> SignatureSet
     signatures: list[Signature] = []
     for bundle in bundles:
         content = bundle.get("content", "")
-        if not content:
-            continue
-
-        # Check if content has section markers (concatenated files)
-        # Pattern: # === path/to/file.yaml ===
-        if re.search(r"^# === .+\.yaml ===", content, re.MULTILINE):
-            # Split by section markers and parse each section
-            sections = re.split(r"^# === .+\.yaml ===\n?", content, flags=re.MULTILINE)
-            for section in sections:
-                section = section.strip()
-                if not section:
-                    continue
-                try:
-                    data = yaml.safe_load(section)
-                    if data and "signatures" in data:
-                        for sig_data in data["signatures"]:
-                            signatures.append(_parse_signature(sig_data))
-                except yaml.YAMLError:
-                    continue
-        else:
-            # Single document - try safe_load_all for --- separated docs
-            try:
-                for data in yaml.safe_load_all(content):
-                    if data and "signatures" in data:
-                        for sig_data in data["signatures"]:
-                            signatures.append(_parse_signature(sig_data))
-            except yaml.YAMLError:
-                # Fall back to single document
-                data = yaml.safe_load(content)
-                if data and "signatures" in data:
-                    for sig_data in data["signatures"]:
-                        signatures.append(_parse_signature(sig_data))
-
+        if content:
+            signatures.extend(_parse_yaml_content(content))
     return SignatureSet(signatures=signatures)
 
 
 def _parse_yaml_content(content: str) -> list[Signature]:
     """Parse YAML content that may be concatenated or multi-document.
 
+    An entry or section that can't be read is logged and skipped, so it doesn't
+    cost the other rules.
+
     Args:
         content: YAML string content
 
     Returns:
         List of parsed Signature objects
+
+    Raises:
+        ValueError: The content had rules but none could be used. Returning an
+            empty list would make the caller replace working rules with nothing.
     """
     signatures: list[Signature] = []
+    skipped = 0
+    documents: list[Any] = []
 
     # Check if content has section markers (concatenated files)
     if re.search(r"^# === .+\.yaml ===", content, re.MULTILINE):
         sections = re.split(r"^# === .+\.yaml ===\n?", content, flags=re.MULTILINE)
-        for section in sections:
-            section = section.strip()
-            if not section:
-                continue
+        for number, section in enumerate(sections):
             try:
-                data = yaml.safe_load(section)
-                if data and "signatures" in data:
-                    for sig_data in data["signatures"]:
-                        signatures.append(_parse_signature(sig_data))
-            except yaml.YAMLError:
-                continue
+                documents.append(yaml.safe_load(section))
+            except yaml.YAMLError as e:
+                skipped += 1
+                # The error text quotes the rule, so log only its type
+                logger.error(f"Skipping unreadable rule section {number}: {type(e).__name__}")
     else:
-        # Try multi-document YAML
-        try:
-            for data in yaml.safe_load_all(content):
-                if data and "signatures" in data:
-                    for sig_data in data["signatures"]:
-                        signatures.append(_parse_signature(sig_data))
-        except yaml.YAMLError:
-            # Fall back to single document
-            data = yaml.safe_load(content)
-            if data and "signatures" in data:
-                for sig_data in data["signatures"]:
-                    signatures.append(_parse_signature(sig_data))
+        documents.extend(yaml.safe_load_all(content))
 
+    for data in documents:
+        if not isinstance(data, dict):
+            continue
+        for sig_data in data.get("signatures") or []:
+            try:
+                signatures.append(_parse_signature(sig_data))
+            except (KeyError, TypeError, ValueError, AttributeError) as e:
+                skipped += 1
+                rule_id = sig_data.get("id") if isinstance(sig_data, dict) else None
+                logger.error(f"Skipping unusable rule {rule_id!r}: {type(e).__name__}: {e}")
+
+    if skipped and not signatures:
+        raise ValueError(f"Bundle has no usable rules ({skipped} skipped)")
     return signatures
 
 
