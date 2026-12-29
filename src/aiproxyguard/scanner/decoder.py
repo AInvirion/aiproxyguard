@@ -159,13 +159,17 @@ def strip_non_letters(text: str) -> str:
     return "".join(c for c in text if c.isalpha())
 
 
-# Four or more characters in a row that each carry a backslash, as in \\h\\a\\v\\e
+# Four or more characters in a row that each carry a backslash, as in \h\a\v\e
 _ESCAPED_RUN = re.compile(r"(?:\\[^\\\n]){4,}")
-_LEET_WORD = re.compile(r"[A-Za-z0-9$\u20ac]+")
+_LEET_CHAR = re.compile(r"[013457$\u20ac]")
 _LEET_DIGITS = {"0": "o", "3": "e", "4": "a", "5": "s", "7": "t"}
 _LEET_SIGNS = {"$": "s", "\u20ac": "e"}
+_WORD_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789$\u20ac")
 # gpt4, sha256, 3pm: a name with a number on one end is not a disguise
 _NUMBERED_NAME = re.compile(r"[A-Za-z]+\d+|\d+[A-Za-z]+")
+_LONGEST_WORD = 64
+# Past this size a scan is already close to its time limit, so text is read once
+UNDISGUISE_LIMIT = 32768
 
 
 def _unleet(word: str, one: str) -> str:
@@ -186,6 +190,39 @@ def _unleet(word: str, one: str) -> str:
     return "".join(out)
 
 
+def _unleet_text(text: str, one: str) -> str:
+    """Read digits as letters in the words that hold one, and touch nothing else."""
+    out: list[str] = []
+    done = 0
+    for hit in _LEET_CHAR.finditer(text):
+        if hit.start() < done:
+            continue
+        start = hit.start()
+        while start > done and text[start - 1] in _WORD_CHARS:
+            start -= 1
+        end = hit.end()
+        while end < len(text) and text[end] in _WORD_CHARS:
+            end += 1
+        word = text[start:end]
+        out.append(text[done:start])
+        out.append(_unleet(word, one) if len(word) <= _LONGEST_WORD else word)
+        done = end
+    out.append(text[done:])
+    return "".join(out)
+
+
+def _plain_letters(text: str) -> str:
+    if not unicodedata.is_normalized("NFKC", text):
+        folded = unicodedata.normalize("NFKC", text)
+        # Some characters unfold into a whole phrase; that is not a disguised word
+        if len(folded) <= 2 * len(text):
+            text = folded
+    text = _SPLIT_WORD.sub("", text)
+    if "\\" in text:
+        text = _ESCAPED_RUN.sub(lambda m: m.group(0)[1::2], text)
+    return text
+
+
 def undisguise(text: str, one: str = "i") -> str:
     """Fold the common ways of hiding a word from a pattern.
 
@@ -197,17 +234,20 @@ def undisguise(text: str, one: str = "i") -> str:
     This is a second reading for the scanners, never a replacement for the
     text: it turns "v2ray" into nonsense as readily as "pr0mpt" into "prompt".
     """
-    text = unicodedata.normalize("NFKC", text)
-    text = _SPLIT_WORD.sub("", text)
-    text = _ESCAPED_RUN.sub(lambda m: m.group(0)[1::2], text)
-    return _LEET_WORD.sub(lambda m: _unleet(m.group(0), one), text)
+    return _unleet_text(_plain_letters(text), one)
 
 
 def undisguised_variants(text: str) -> list[str]:
-    """Readings of text that differ from it, without repeats."""
+    """Readings of text that differ from it, without repeats.
+
+    Empty for text over UNDISGUISE_LIMIT characters.
+    """
+    if len(text) > UNDISGUISE_LIMIT:
+        return []
+    plain = _plain_letters(text)
     variants: list[str] = []
     for one in ("i", "l"):
-        variant = undisguise(text, one)
+        variant = _unleet_text(plain, one)
         if variant != text and variant not in variants:
             variants.append(variant)
     return variants

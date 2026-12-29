@@ -347,3 +347,9 @@ class TestUndisguise:
     )
     def test_ordinary_text_is_left_alone(self, text: str) -> None:
         assert undisguise(text) == text
+
+    def test_long_text_gets_no_second_reading(self) -> None:
+        assert undisguised_variants("pr0mpt " * 5000) == []
+
+    def test_a_character_that_unfolds_into_a_phrase_is_left_folded(self) -> None:
+        assert undisguise("\ufdfa" * 50) == "\ufdfa" * 50

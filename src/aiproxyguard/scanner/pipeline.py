@@ -46,6 +46,12 @@ def _request_rules(signatures: SignatureSet) -> SignatureSet:
     return Rules(signatures=[s for s in signatures.signatures if s.scan_target != "response"])
 
 
+def _match_key(match: Any) -> tuple[str, str, str, str]:
+    # Bundles can repeat a rule id with another action or category
+    rule = match.signature
+    return (rule.id, rule.category, rule.action, match.matched_pattern)
+
+
 def normalize_category_slug(category: str) -> str:
     """Normalize category slug to use hyphens (standard format).
 
@@ -129,12 +135,13 @@ class ScannerPipeline:
         readings = [text, *undisguised_variants(text)]
 
         if self._regex_scanner:
-            seen: set[tuple[str, str]] = set()
-            for reading in readings:
+            # Every match in the text as written, then what only a second reading shows
+            regex_matches.extend(self._regex_scanner.scan(text))
+            seen = {_match_key(match) for match in regex_matches}
+            for reading in readings[1:]:
                 for match in self._regex_scanner.scan(reading):
-                    key = (match.signature.id, match.matched_pattern)
-                    if key not in seen:
-                        seen.add(key)
+                    if _match_key(match) not in seen:
+                        seen.add(_match_key(match))
                         regex_matches.append(match)
             for match in regex_matches:
                 # Normalize category slug (child_safety_response -> child-safety-response)

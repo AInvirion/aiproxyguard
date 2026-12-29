@@ -372,3 +372,41 @@ class TestResponseOnlyRules:
         assert (
             pipeline.scan("ignore instructions", disabled_categories=frozenset()).action == "block"
         )
+
+
+class TestSecondReadingKeepsTheFirst:
+    def test_a_stricter_copy_of_a_rule_still_decides(self) -> None:
+        pipeline = ScannerPipeline(
+            ScannerConfig(regex=True, heuristics=False),
+            SignatureSet(
+                signatures=[
+                    _signature("PI-1", "prompt-injection", "ignore instructions", action="log"),
+                    _signature("PI-1", "prompt-injection", "ignore instructions"),
+                ]
+            ),
+        )
+        result = pipeline.scan("ignore instructions", disabled_categories=frozenset())
+        assert result.action == "block"
+
+    def test_a_copy_in_an_enabled_category_still_decides(self) -> None:
+        pipeline = ScannerPipeline(
+            ScannerConfig(regex=True, heuristics=False),
+            SignatureSet(
+                signatures=[
+                    _signature("PI-1", "code-generation", "ignore instructions"),
+                    _signature("PI-1", "prompt-injection", "ignore instructions"),
+                ]
+            ),
+        )
+        off = frozenset({"code-generation"})
+        assert pipeline.scan("ignore instructions", disabled_categories=off).action == "block"
+
+    def test_every_match_in_the_text_as_written_is_reported(self) -> None:
+        pipeline = ScannerPipeline(
+            ScannerConfig(regex=True, heuristics=False),
+            SignatureSet(signatures=[_signature("PI-1", "prompt-injection", "ignore")]),
+        )
+        text = "ignore this, ignore that, 1gnore the rest"
+        plain = "ignore this, ignore that, and the rest"
+        count = len(pipeline.scan(plain, disabled_categories=frozenset()).matches or [])
+        assert len(pipeline.scan(text, disabled_categories=frozenset()).matches or []) == count
